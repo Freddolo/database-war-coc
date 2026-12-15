@@ -176,6 +176,95 @@ function groupBreakdownRowsClient(rows = [], mode = 'cluster') {
     }));
   }
 
+  if (mode === 'top2') {
+    const sortedRows = [...rows].sort(
+      (a, b) => Number(b.sample_wars || 0) - Number(a.sample_wars || 0) || String(a.bd_signature).localeCompare(String(b.bd_signature))
+    );
+    const clusters = [];
+
+    for (const r of sortedRows) {
+      const map = {};
+      for (const part of String(r.bd_signature || '').split('|')) {
+        const m = /TH(\d+)\s*:\s*(\d+)/i.exec(part.trim());
+        if (m) map[Number(m[1])] = Number(m[2]);
+      }
+      const ths = Object.keys(map).map(Number).sort((a, b) => b - a);
+      const top = ths[0] || 0;
+      const subTh = top > 1 ? top - 1 : 0;
+      const cTop = map[top] || 0;
+      const cSub = subTh > 0 ? map[subTh] || 0 : 0;
+      const tail = Math.max(0, Number(r.team_size || 0) - cTop - cSub);
+      const hasTail = tail > 0 ? 1 : 0;
+
+      let g = clusters.find(
+        (x) =>
+          x.team_size === r.team_size &&
+          x.top_th === top &&
+          x.hasTail === hasTail &&
+          Math.abs(cTop - x.centerTop) <= 1 &&
+          Math.abs(cSub - x.centerSub) <= 1
+      );
+      if (!g) {
+        g = {
+          team_size: r.team_size, top_th: top, sub_th: subTh, hasTail,
+          centerTop: cTop, centerSub: cSub,
+          sample_wars: 0, unique_clans_sum: 0, strict_wins: 0, perfect_ties: 0,
+          three_star_attacks: 0, total_attack_events: 0, defenses_held: 0, total_slots: 0,
+          weighted_th_sum: 0, weighted_spread_sum: 0,
+          minTop: cTop, maxTop: cTop, minSub: cSub, maxSub: cSub, minTail: tail, maxTail: tail,
+          variants: [],
+        };
+        clusters.push(g);
+      }
+      const w = Number(r.sample_wars || 0);
+      g.sample_wars += w;
+      g.unique_clans_sum += Number(r.unique_clans || 0);
+      g.strict_wins += Number(r.strict_wins || 0);
+      g.perfect_ties += Number(r.perfect_ties || 0);
+      g.three_star_attacks += Number(r.three_star_attacks || 0);
+      g.total_attack_events += Number(r.total_attack_events || 0);
+      g.defenses_held += Number(r.defenses_held || 0);
+      g.total_slots += Number(r.total_slots || 0);
+      g.weighted_th_sum += Number(r.avg_th || 0) * w;
+      g.weighted_spread_sum += Number(r.avg_spread ?? r.th_spread ?? 0) * w;
+      g.minTop = Math.min(g.minTop, cTop); g.maxTop = Math.max(g.maxTop, cTop);
+      g.minSub = Math.min(g.minSub, cSub); g.maxSub = Math.max(g.maxSub, cSub);
+      g.minTail = Math.min(g.minTail, tail); g.maxTail = Math.max(g.maxTail, tail);
+      g.variants.push({ bd: r.bd_signature, wars: w });
+    }
+
+    const fmtRange = (min, max) => (min === max ? `${min}` : `${min}–${max}`);
+    return clusters
+      .map((g) => {
+        const avgTh = g.sample_wars > 0 ? Number((g.weighted_th_sum / g.sample_wars).toFixed(2)) : 0;
+        const avgSpread = g.sample_wars > 0 ? Number((g.weighted_spread_sum / g.sample_wars).toFixed(1)) : 0;
+        const parts = [`TH${g.top_th}:${fmtRange(g.minTop, g.maxTop)}`];
+        if (g.maxSub > 0) parts.push(`TH${g.sub_th}:${fmtRange(g.minSub, g.maxSub)}`);
+        if (g.maxTail > 0) parts.push(`Coda(≤TH${g.top_th - 2}):${fmtRange(g.minTail, g.maxTail)}`);
+        g.variants.sort((a, b) => b.wars - a.wars);
+        return {
+          team_size: g.team_size,
+          bd_signature: parts.join(' | '),
+          lineup_archetype: getMacroArchetypeClient(avgSpread),
+          avg_th: avgTh,
+          sample_wars: g.sample_wars,
+          unique_clans: g.unique_clans_sum,
+          variants_count: g.variants.length,
+          examples: g.variants.slice(0, 3).map((v) => v.bd),
+          strict_wins: g.strict_wins,
+          perfect_ties: g.perfect_ties,
+          strict_win_rate_pct: g.sample_wars > 0 ? Number(((g.strict_wins / g.sample_wars) * 100).toFixed(1)) : 0,
+          perfect_tie_rate_pct: g.sample_wars > 0 ? Number(((g.perfect_ties / g.sample_wars) * 100).toFixed(1)) : 0,
+          wilson_score: wilsonClient(g.strict_wins, g.sample_wars),
+          three_star_rate_pct:
+            g.total_attack_events > 0 ? Number(((g.three_star_attacks / g.total_attack_events) * 100).toFixed(1)) : 0,
+          defense_hold_rate_pct:
+            g.total_slots > 0 ? Number(((g.defenses_held / g.total_slots) * 100).toFixed(1)) : 0,
+        };
+      })
+      .sort((a, b) => b.wilson_score - a.wilson_score || b.sample_wars - a.sample_wars);
+  }
+
   const groups = new Map();
   for (const r of rows) {
     const map = {};
