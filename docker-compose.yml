@@ -1,0 +1,11 @@
+services:
+  coc-war-atlas:
+    build: .
+    container_name: coc-war-atlas
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/app/data

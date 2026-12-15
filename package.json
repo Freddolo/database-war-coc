@@ -1,0 +1,18 @@
+{
+  "name": "coc-war-atlas",
+  "version": "1.0.0",
+  "description": "Automated Clash of Clans Snowball War Crawler, Strict Win-Rate Leaderboard (ties excluded), and Breakdown Meta Analyzer",
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.mjs",
+    "crawler": "node src/run-crawler.mjs",
+    "web": "node src/run-web.mjs",
+    "export:netlify": "node src/export-netlify.mjs",
+    "export:vercel": "node src/export-vercel.mjs",
+    "seed:demo": "node src/demo-seeder.mjs --force",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
+}

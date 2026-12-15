@@ -1,0 +1,14 @@
+[Unit]
+Description=CoC War Atlas - Snowball Crawler & Dashboard
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/coc-war-atlas
+ExecStart=/usr/bin/node /opt/coc-war-atlas/src/index.mjs
+Restart=always
+RestartSec=5
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target

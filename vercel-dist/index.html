@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CoC War Atlas — Strict Win-Rate & BD Meta Database</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">⚔️</div>
+        <div>
+          <h1>CoC War Atlas</h1>
+          <p class="subtitle">Snowball War Database (Ultimi 6 Mesi) • Pareggi 100% contati come Sconfitta • BD Meta Analyzer</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div id="mode-pill" class="status-pill demo">Caricamento...</div>
+        <form id="track-form" class="track-form">
+          <input id="track-input" type="text" placeholder="Aggiungi #CLANTAG nello Snowball..." maxlength="20" />
+          <button type="submit" class="btn btn-primary">+ Traccia</button>
+        </form>
+        <a id="export-csv-btn" href="/api/export/leaderboard.csv" class="btn btn-ghost">⬇ CSV</a>
+      </div>
+    </header>
+
+    <div id="demo-banner" class="demo-banner hidden">
+      <div>
+        <strong>Modalità Anteprima Demo attiva:</strong> stai visualizzando dati simulati per mostrare classifica e statistiche BD.
+        Per raccogliere war reali 24/7, inserisci la tua API Key Supercell in <code>.env</code> (<code>COC_API_KEYS=...</code>) e riavvia.
+      </div>
+      <button id="clear-demo-btn" class="btn btn-ghost btn-sm">Svuota Demo</button>
+    </div>
+
+    <section class="kpi-grid" id="kpi-grid">
+      <div class="kpi-card">
+        <span class="kpi-label">Clan nello Snowball</span>
+        <strong class="kpi-value" id="kpi-clans">—</strong>
+        <span class="kpi-sub" id="kpi-clans-sub">—</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">War Regolari Registrate</span>
+        <strong class="kpi-value" id="kpi-wars">—</strong>
+        <span class="kpi-sub" id="kpi-wars-sub">—</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">War con BD Completo</span>
+        <strong class="kpi-value" id="kpi-bd">—</strong>
+        <span class="kpi-sub">Escluse Amichevoli &amp; CWL</span>
+      </div>
+      <div class="kpi-card warn">
+        <span class="kpi-label">Tasso Pareggi 100%-100%</span>
+        <strong class="kpi-value" id="kpi-ties">—</strong>
+        <span class="kpi-sub">Penalizzati come Sconfitta</span>
+      </div>
+    </section>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="leaderboard">🏆 Classifica Top Clan</button>
+      <button class="tab" data-tab="meta">📊 BD &amp; Lineup Vincenti</button>
+      <button class="tab" data-tab="wars">⚔️ War Report Live &amp; Recenti</button>
+      <button class="tab" data-tab="engine">❄️ Motore Snowball &amp; Automazione</button>
+    </nav>
+
+    <!-- TAB 1: LEADERBOARD -->
+    <section id="tab-leaderboard" class="panel active">
+      <div class="toolbar">
+        <div class="filter-group">
+          <label>Taglio War
+            <select id="lb-size">
+              <option value="">Tutti i tagli</option>
+              <option value="5">5v5</option>
+              <option value="10">10v10</option>
+              <option value="15">15v15</option>
+              <option value="20">20v20</option>
+              <option value="25">25v25</option>
+              <option value="30">30v30</option>
+              <option value="40">40v40</option>
+              <option value="50">50v50</option>
+            </select>
+          </label>
+          <label>Min. War
+            <input id="lb-min-wars" type="number" min="1" max="500" value="3" />
+          </label>
+          <label>Ordina per
+            <select id="lb-sort">
+              <option value="wilson">Wilson Score (Affidabilità + Win%)</option>
+              <option value="winrate">Strict Win Rate %</option>
+              <option value="wins">Vittorie Nette Totali</option>
+              <option value="defense">Difesa Hold %</option>
+            </select>
+          </label>
+        </div>
+        <div class="filter-group search-group">
+          <div class="search-box-wrap">
+            <input id="lb-search" type="search" placeholder="Cerca clan, #TAG o BD (es. th19:23)..." />
+            <button id="search-info-btn" type="button" class="info-btn" title="Come cercare per BD" aria-label="Come cercare per BD">i</button>
+          </div>
+          <div id="search-info-popover" class="search-info-popover hidden">
+            <h4>🔎 Ricerca avanzata per BD &amp; Clan</h4>
+            <p>Puoi filtrare in base al <strong>BD principale</strong> schierato dai clan:</p>
+            <ul>
+              <li><code>th19:23</code> → clan che schierano <strong>esattamente 23</strong> TH19</li>
+              <li><code>th18:5</code> → clan che schierano <strong>esattamente 5</strong> TH18</li>
+              <li><code>th19:10 th18:5</code> → combina più livelli TH insieme</li>
+              <li><code>th19:15+</code> (o <code>th19&gt;=15</code>) → almeno 15 TH19</li>
+              <li><code>th19:20-</code> → usa <code>th19&lt;=20</code> per un tetto massimo</li>
+              <li><code>ita th19:5</code> → combina nome/paese + filtro BD</li>
+            </ul>
+            <div class="info-examples">
+              <span>Prova subito:</span>
+              <button type="button" class="chip-btn" data-q="th19:23">th19:23</button>
+              <button type="button" class="chip-btn" data-q="th19:10 th18:5">th19:10 th18:5</button>
+              <button type="button" class="chip-btn" data-q="th19:15+">th19:15+</button>
+              <button type="button" class="chip-btn" data-q="th18:10">th18:10</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="lb-summary" class="search-summary hidden"></div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Clan</th>
+              <th>War</th>
+              <th>Vittorie Nette</th>
+              <th>Pareggi 100% <span class="hint" title="Contati come sconfitta nella percentuale">(Sconf.)</span></th>
+              <th>Sconfitte</th>
+              <th>Strict Win %</th>
+              <th>Wilson Score</th>
+              <th>BD Principale Schierato</th>
+              <th>3★ Hit</th>
+              <th>Difesa Hold</th>
+            </tr>
+          </thead>
+          <tbody id="leaderboard-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 2: BD META ANALYZER -->
+    <section id="tab-meta" class="panel">
+      <div class="toolbar">
+        <div class="filter-group">
+          <label>Taglio War
+            <select id="meta-size">
+              <option value="">Tutti i tagli</option>
+              <option value="10">10v10</option>
+              <option value="15">15v15</option>
+              <option value="20">20v20</option>
+              <option value="25">25v25</option>
+              <option value="30">30v30</option>
+              <option value="50">50v50</option>
+            </select>
+          </label>
+          <label>Campione min. war
+            <input id="meta-min-sample" type="number" min="1" max="200" value="2" />
+          </label>
+        </div>
+        <div class="meta-note">
+          Identifica i <strong>campioni di schieramento (BD)</strong> che vincono senza finire in 100%-100%.
+        </div>
+      </div>
+
+      <div id="archetype-cards" class="archetype-grid"></div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Taglio</th>
+              <th>Breakdown (BD)</th>
+              <th>Archetipo</th>
+              <th>TH Medio</th>
+              <th>Campione War</th>
+              <th>Strict Win %</th>
+              <th>100%-100% Tie %</th>
+              <th>3★ Hit Rate</th>
+              <th>Difesa Hold %</th>
+              <th>Wilson Score</th>
+            </tr>
+          </thead>
+          <tbody id="meta-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 3: WARS -->
+    <section id="tab-wars" class="panel">
+      <div class="toolbar">
+        <div class="filter-group">
+          <label>Stato
+            <select id="wars-state">
+              <option value="">Tutte</option>
+              <option value="inWar">In Corso (Live)</option>
+              <option value="preparation">Preparazione</option>
+              <option value="warEnded">Terminate</option>
+            </select>
+          </label>
+          <label>Taglio
+            <select id="wars-size">
+              <option value="">Tutti</option>
+              <option value="10">10v10</option>
+              <option value="15">15v15</option>
+              <option value="20">20v20</option>
+              <option value="30">30v30</option>
+              <option value="50">50v50</option>
+            </select>
+          </label>
+        </div>
+        <div class="filter-group">
+          <input id="wars-clan-filter" type="search" placeholder="Filtra per #CLANTAG..." />
+        </div>
+      </div>
+      <div id="wars-grid" class="wars-grid"></div>
+    </section>
+
+    <!-- TAB 4: ENGINE -->
+    <section id="tab-engine" class="panel">
+      <div class="engine-grid">
+        <div class="engine-card">
+          <h3>⚙️ Stato Motore Snowball &amp; Scheduler 2h</h3>
+          <p class="muted">
+            Il crawler aggiorna automaticamente ogni clan fermo ogni <strong>2h</strong> e programma snapshot mirati a
+            <code>startTime + 5m</code> (BD bloccato) e <code>endTime + 2m</code> (risultato finale), espandendo il grafo tramite <code>/warlog</code>.
+          </p>
+          <div class="engine-actions">
+            <button id="trigger-crawl-btn" class="btn btn-primary">▶ Esegui Ciclo Ora</button>
+            <button id="seed-diverse-btn" class="btn btn-ghost">🌐 Espandi Seed Multi-BD</button>
+            <button id="reseed-demo-btn" class="btn btn-ghost">↺ Ripristina Dati Demo</button>
+          </div>
+          <div id="crawler-status-box" class="code-box"></div>
+        </div>
+
+        <div class="engine-card">
+          <h3>📜 Log Attività Recenti</h3>
+          <ul id="event-log" class="event-log"></ul>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- MODAL DETTAGLIO WAR / CLAN -->
+  <div id="detail-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <button id="modal-close" class="modal-close">✕</button>
+      <div id="modal-content"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
