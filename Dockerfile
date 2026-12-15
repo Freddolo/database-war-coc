@@ -15,4 +15,4 @@ ENV DB_PATH=/app/data/coc_war_atlas.sqlite
 
 EXPOSE 3000
 
-CMD ["node", "src/index.mjs"]
+CMD ["node", "src/atlas-main.mjs"]

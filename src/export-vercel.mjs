@@ -33,6 +33,27 @@ export function exportShardedSite(db, outDir = OUT_DIR, { log = () => {} } = {})
     fs.copyFileSync(path.join(PUBLIC_DIR, file), path.join(tmpDir, file));
   }
 
+  fs.writeFileSync(
+    path.join(tmpDir, 'vercel.json'),
+    JSON.stringify(
+      {
+        $schema: 'https://openapi.vercel.sh/vercel.json',
+        framework: null,
+        buildCommand: null,
+        cleanUrls: true,
+        headers: [
+          {
+            source: '/static-data/(.*)',
+            headers: [{ key: 'Cache-Control', value: 'public, max-age=300, s-maxage=3600' }],
+          },
+        ],
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+
   const writeJson = (relPath, data) => {
     fs.writeFileSync(path.join(tmpDir, 'static-data', relPath), JSON.stringify(data), 'utf8');
   };

@@ -2,7 +2,7 @@ import { CocClient } from './coc-client.mjs';
 import { loadConfig } from './config.mjs';
 import { WarDatabase } from './db.mjs';
 import { seedDemoDatabase } from './demo-seeder.mjs';
-import { createAppServer } from './server.mjs';
+import { createAppServer } from './web-server.mjs';
 
 const config = loadConfig();
 const db = new WarDatabase(config.dbPath, {

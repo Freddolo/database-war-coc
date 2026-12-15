@@ -6,5 +6,5 @@ if not exist ".env" (
 )
 echo Avvio CoC War Atlas su http://localhost:3000 ...
 start "" /b cmd /c "timeout /t 2 /nobreak >nul & start http://localhost:3000"
-node src/index.mjs
+node src/atlas-main.mjs
 pause

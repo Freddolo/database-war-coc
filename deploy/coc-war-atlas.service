@@ -5,7 +5,7 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=/opt/coc-war-atlas
-ExecStart=/usr/bin/node /opt/coc-war-atlas/src/index.mjs
+ExecStart=/usr/bin/node /opt/coc-war-atlas/src/atlas-main.mjs
 Restart=always
 RestartSec=5
 Environment=NODE_ENV=production

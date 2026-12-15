@@ -4,7 +4,7 @@
   "description": "Automated Clash of Clans Snowball War Crawler, Strict Win-Rate Leaderboard (ties excluded), and Breakdown Meta Analyzer",
   "type": "module",
   "scripts": {
-    "start": "node src/index.mjs",
+    "start": "node src/atlas-main.mjs",
     "crawler": "node src/run-crawler.mjs",
     "web": "node src/run-web.mjs",
     "export:netlify": "node src/export-netlify.mjs",

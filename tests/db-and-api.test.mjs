@@ -8,7 +8,7 @@ import { WarDatabase } from '../src/db.mjs';
 import { seedDemoDatabase } from '../src/demo-seeder.mjs';
 import { exportStaticSite } from '../src/export-netlify.mjs';
 import { exportShardedSite, getShardId } from '../src/export-vercel.mjs';
-import { createAppServer } from '../src/server.mjs';
+import { createAppServer } from '../src/web-server.mjs';
 
 test('WarDatabase ingests regular wars, excludes friendly wars from leaderboard, and counts 100% ties as losses', () => {
   const db = new WarDatabase(':memory:');
