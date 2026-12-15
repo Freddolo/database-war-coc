@@ -136,6 +136,169 @@ function matchesSearchFilters(row, parsed) {
   return true;
 }
 
+function getMacroArchetypeClient(spread) {
+  const s = Number(spread || 0);
+  if (s === 0) return 'Full TH Unico (Spread 0)';
+  if (s <= 2) return 'Stacco Stretto (1–2 TH)';
+  if (s <= 5) return 'Bilanciato (3–5 TH)';
+  return 'Con Ancore / Misto (6+ TH)';
+}
+
+function wilsonClient(wins, total) {
+  if (!total || total <= 0) return 0;
+  const z = 1.96;
+  const p = Math.max(0, Math.min(1, wins / total));
+  const z2 = z * z;
+  const denom = 1 + z2 / total;
+  const center = p + z2 / (2 * total);
+  const margin = z * Math.sqrt((p * (1 - p) + z2 / (4 * total)) / total);
+  return Number((((center - margin) / denom) * 100).toFixed(2));
+}
+
+function pctBucketClient(count, teamSize) {
+  if (!count || count <= 0 || !teamSize) return '0';
+  const pct = (count / teamSize) * 100;
+  if (pct >= 99.9) return '100';
+  if (pct >= 86) return '86-99';
+  if (pct >= 61) return '61-85';
+  if (pct >= 36) return '36-60';
+  if (pct >= 16) return '16-35';
+  return '1-15';
+}
+
+function groupBreakdownRowsClient(rows = [], mode = 'cluster') {
+  if (mode === 'exact') {
+    return rows.map((r) => ({
+      ...r,
+      lineup_archetype: getMacroArchetypeClient(r.avg_spread ?? r.th_spread),
+      variants_count: 1,
+      examples: [],
+    }));
+  }
+
+  const groups = new Map();
+  for (const r of rows) {
+    const map = {};
+    for (const part of String(r.bd_signature || '').split('|')) {
+      const m = /TH(\d+)\s*:\s*(\d+)/i.exec(part.trim());
+      if (m) map[Number(m[1])] = Number(m[2]);
+    }
+    const ths = Object.keys(map).map(Number).sort((a, b) => b - a);
+    const top = ths[0] || 0;
+    const subTh = top > 1 ? top - 1 : 0;
+
+    let cTop = 0; let cSub = 0; let cMid = 0; let cLow = 0;
+    for (const [thStr, cnt] of Object.entries(map)) {
+      const diff = top - Number(thStr);
+      if (diff === 0) cTop += cnt;
+      else if (diff === 1) cSub += cnt;
+      else if (diff <= 3) cMid += cnt;
+      else cLow += cnt;
+    }
+
+    const key =
+      mode === 'top2'
+        ? `${r.team_size}|TH${top}:${cTop}|TH${subTh}:${cSub}|TAIL:${r.team_size - cTop - cSub > 0 ? 'mix' : '0'}`
+        : `${r.team_size}|TH${top}:${pctBucketClient(cTop, r.team_size)}|Sub:${pctBucketClient(cSub, r.team_size)}|Mid:${pctBucketClient(cMid, r.team_size)}|Low:${pctBucketClient(cLow, r.team_size)}`;
+
+    let g = groups.get(key);
+    if (!g) {
+      g = {
+        team_size: r.team_size, top_th: top, sub_th: subTh,
+        sample_wars: 0, unique_clans_sum: 0, strict_wins: 0, perfect_ties: 0, outright_losses: 0,
+        three_star_attacks: 0, total_attack_events: 0, defenses_held: 0, total_slots: 0,
+        weighted_th_sum: 0, weighted_spread_sum: 0,
+        minTop: cTop, maxTop: cTop, minSub: cSub, maxSub: cSub,
+        minMid: cMid, maxMid: cMid, minLow: cLow, maxLow: cLow,
+        variants: [],
+      };
+      groups.set(key, g);
+    }
+
+    const w = Number(r.sample_wars || 0);
+    g.sample_wars += w;
+    g.unique_clans_sum += Number(r.unique_clans || 0);
+    g.strict_wins += Number(r.strict_wins || 0);
+    g.perfect_ties += Number(r.perfect_ties || 0);
+    g.outright_losses += Number(r.outright_losses || 0);
+    g.three_star_attacks += Number(r.three_star_attacks || 0);
+    g.total_attack_events += Number(r.total_attack_events || 0);
+    g.defenses_held += Number(r.defenses_held || 0);
+    g.total_slots += Number(r.total_slots || 0);
+    g.weighted_th_sum += Number(r.avg_th || 0) * w;
+    g.weighted_spread_sum += Number(r.avg_spread ?? r.th_spread ?? 0) * w;
+    g.minTop = Math.min(g.minTop, cTop); g.maxTop = Math.max(g.maxTop, cTop);
+    g.minSub = Math.min(g.minSub, cSub); g.maxSub = Math.max(g.maxSub, cSub);
+    g.minMid = Math.min(g.minMid, cMid); g.maxMid = Math.max(g.maxMid, cMid);
+    g.minLow = Math.min(g.minLow, cLow); g.maxLow = Math.max(g.maxLow, cLow);
+    g.variants.push({ bd: r.bd_signature, wars: w });
+  }
+
+  const fmtRange = (min, max) => (min === max ? `${min}` : `${min}–${max}`);
+  return [...groups.values()]
+    .map((g) => {
+      const avgTh = g.sample_wars > 0 ? Number((g.weighted_th_sum / g.sample_wars).toFixed(2)) : 0;
+      const avgSpread = g.sample_wars > 0 ? Number((g.weighted_spread_sum / g.sample_wars).toFixed(1)) : 0;
+      const parts = [`TH${g.top_th}:${fmtRange(g.minTop, g.maxTop)}`];
+      if (g.maxSub > 0) parts.push(`TH${g.sub_th}:${fmtRange(g.minSub, g.maxSub)}`);
+      if (mode === 'top2') {
+        const tailMax = g.maxMid + g.maxLow;
+        if (tailMax > 0) parts.push(`Coda(≤TH${g.top_th - 2}):${fmtRange(g.minMid + g.minLow, tailMax)}`);
+      } else {
+        if (g.maxMid > 0) parts.push(`Mid:${fmtRange(g.minMid, g.maxMid)}`);
+        if (g.maxLow > 0) parts.push(`Ancore:${fmtRange(g.minLow, g.maxLow)}`);
+      }
+      g.variants.sort((a, b) => b.wars - a.wars);
+      return {
+        team_size: g.team_size,
+        bd_signature: parts.join(' | '),
+        lineup_archetype: getMacroArchetypeClient(avgSpread),
+        avg_th: avgTh,
+        sample_wars: g.sample_wars,
+        unique_clans: g.unique_clans_sum,
+        variants_count: g.variants.length,
+        examples: g.variants.slice(0, 3).map((v) => v.bd),
+        strict_wins: g.strict_wins,
+        perfect_ties: g.perfect_ties,
+        strict_win_rate_pct: g.sample_wars > 0 ? Number(((g.strict_wins / g.sample_wars) * 100).toFixed(1)) : 0,
+        perfect_tie_rate_pct: g.sample_wars > 0 ? Number(((g.perfect_ties / g.sample_wars) * 100).toFixed(1)) : 0,
+        wilson_score: wilsonClient(g.strict_wins, g.sample_wars),
+        three_star_rate_pct:
+          g.total_attack_events > 0 ? Number(((g.three_star_attacks / g.total_attack_events) * 100).toFixed(1)) : 0,
+        defense_hold_rate_pct:
+          g.total_slots > 0 ? Number(((g.defenses_held / g.total_slots) * 100).toFixed(1)) : 0,
+      };
+    })
+    .sort((a, b) => b.wilson_score - a.wilson_score || b.sample_wars - a.sample_wars);
+}
+
+function summarizeMacroArchetypesClient(rawArchetypes = []) {
+  const order = ['Full TH Unico (Spread 0)', 'Stacco Stretto (1–2 TH)', 'Bilanciato (3–5 TH)', 'Con Ancore / Misto (6+ TH)'];
+  const map = new Map();
+  for (const r of rawArchetypes) {
+    const m = /Spread\s+(\d+)/i.exec(r.lineup_archetype || '');
+    const macro = getMacroArchetypeClient(m ? Number(m[1]) : 0);
+    let g = map.get(macro);
+    if (!g) {
+      g = { lineup_archetype: macro, sample_wars: 0, strict_wins: 0, perfect_ties: 0, defenses_held: 0, total_slots: 0 };
+      map.set(macro, g);
+    }
+    g.sample_wars += Number(r.sample_wars || 0);
+    g.strict_wins += Number(r.strict_wins || 0);
+    g.perfect_ties += Number(r.perfect_ties || 0);
+    g.defenses_held += Number(r.defenses_held || 0);
+    g.total_slots += Number(r.total_slots || 0);
+  }
+  return [...map.values()]
+    .map((g) => ({
+      ...g,
+      strict_win_rate_pct: g.sample_wars > 0 ? Number(((g.strict_wins / g.sample_wars) * 100).toFixed(1)) : 0,
+      perfect_tie_rate_pct: g.sample_wars > 0 ? Number(((g.perfect_ties / g.sample_wars) * 100).toFixed(1)) : 0,
+      defense_hold_rate_pct: g.total_slots > 0 ? Number(((g.defenses_held / g.total_slots) * 100).toFixed(1)) : 0,
+    }))
+    .sort((a, b) => order.indexOf(a.lineup_archetype) - order.indexOf(b.lineup_archetype));
+}
+
 function queryStatic(path) {
   const url = new URL(path, 'http://local');
   const p = url.pathname;
@@ -192,10 +355,18 @@ function queryStatic(path) {
   if (p === '/api/meta/breakdowns') {
     const teamSize = url.searchParams.get('teamSize') || 'all';
     const minSample = Number(url.searchParams.get('minSample') || 1);
+    const groupBy = url.searchParams.get('groupBy') || 'cluster';
+    const search = (url.searchParams.get('search') || '').trim().toLowerCase();
     const slot = b.breakdownsBySize[teamSize || 'all'] || { breakdowns: [], archetypes: [] };
+    let grouped = groupBreakdownRowsClient(slot.breakdowns, groupBy).filter((row) => row.sample_wars >= minSample);
+    if (search) {
+      grouped = grouped.filter((row) =>
+        `${row.bd_signature} ${row.lineup_archetype} ${(row.examples || []).join(' ')} ${row.team_size}v${row.team_size}`.toLowerCase().includes(search)
+      );
+    }
     return {
-      breakdowns: slot.breakdowns.filter((row) => row.sample_wars >= minSample),
-      archetypes: slot.archetypes,
+      breakdowns: grouped.slice(0, 300),
+      archetypes: summarizeMacroArchetypesClient(slot.archetypes),
     };
   }
 
@@ -300,10 +471,18 @@ async function querySharded(path) {
     }
     const teamSize = url.searchParams.get('teamSize') || 'all';
     const minSample = Number(url.searchParams.get('minSample') || 1);
+    const groupBy = url.searchParams.get('groupBy') || 'cluster';
+    const search = (url.searchParams.get('search') || '').trim().toLowerCase();
     const slot = state.shardedCache.meta[teamSize || 'all'] || { breakdowns: [], archetypes: [] };
+    let grouped = groupBreakdownRowsClient(slot.breakdowns, groupBy).filter((row) => row.sample_wars >= minSample);
+    if (search) {
+      grouped = grouped.filter((row) =>
+        `${row.bd_signature} ${row.lineup_archetype} ${(row.examples || []).join(' ')} ${row.team_size}v${row.team_size}`.toLowerCase().includes(search)
+      );
+    }
     return {
-      breakdowns: slot.breakdowns.filter((row) => row.sample_wars >= minSample),
-      archetypes: slot.archetypes,
+      breakdowns: grouped.slice(0, 300),
+      archetypes: summarizeMacroArchetypesClient(slot.archetypes),
     };
   }
 
@@ -525,7 +704,9 @@ async function loadLeaderboard() {
 async function loadMeta() {
   const teamSize = document.getElementById('meta-size').value;
   const minSample = document.getElementById('meta-min-sample').value || 1;
-  const qs = new URLSearchParams({ teamSize, minSample });
+  const groupBy = document.getElementById('meta-group').value || 'cluster';
+  const search = document.getElementById('meta-search').value || '';
+  const qs = new URLSearchParams({ teamSize, minSample, groupBy, search });
   const { breakdowns, archetypes } = await api(`/api/meta/breakdowns?${qs.toString()}`);
 
   const archGrid = document.getElementById('archetype-cards');
@@ -547,7 +728,7 @@ async function loadMeta() {
 
   const tbody = document.getElementById('meta-body');
   if (!breakdowns.length) {
-    tbody.innerHTML = '<tr><td colspan="10" class="muted">Nessun breakdown disponibile per questi filtri.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="10" class="muted">Nessun breakdown disponibile per questi filtri (prova ad abbassare Campione min. war o cambiare taglio).</td></tr>';
     return;
   }
 
@@ -556,7 +737,14 @@ async function loadMeta() {
       (b) => `
       <tr>
         <td><span class="badge badge-live">${b.team_size}v${b.team_size}</span></td>
-        <td>${renderBdPills(b.bd_signature)}</td>
+        <td>
+          ${renderBdPills(b.bd_signature)}
+          ${
+            b.examples && b.examples.length
+              ? `<div class="clan-meta" style="margin-top:4px;white-space:normal;max-width:360px;">${b.variants_count} varianti • Es: ${esc(b.examples.slice(0, 2).join('  •  '))}</div>`
+              : ''
+          }
+        </td>
         <td>${esc(b.lineup_archetype)}</td>
         <td>TH ${b.avg_th}</td>
         <td>${b.sample_wars} (${b.unique_clans} clan)</td>
@@ -834,7 +1022,9 @@ infoPopover.querySelectorAll('.chip-btn').forEach((chip) => {
   });
 });
 document.getElementById('meta-size').addEventListener('change', loadMeta);
+document.getElementById('meta-group').addEventListener('change', loadMeta);
 document.getElementById('meta-min-sample').addEventListener('input', debouncedMeta);
+document.getElementById('meta-search').addEventListener('input', debouncedMeta);
 ['wars-state', 'wars-size'].forEach((id) => {
   document.getElementById(id).addEventListener('change', loadWars);
 });
