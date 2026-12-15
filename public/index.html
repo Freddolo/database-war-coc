@@ -152,20 +152,30 @@
           <label>Taglio War
             <select id="meta-size">
               <option value="">Tutti i tagli</option>
+              <option value="5">5v5</option>
               <option value="10">10v10</option>
               <option value="15">15v15</option>
               <option value="20">20v20</option>
               <option value="25">25v25</option>
               <option value="30">30v30</option>
+              <option value="35">35v35</option>
+              <option value="40">40v40</option>
               <option value="50">50v50</option>
             </select>
           </label>
+          <label>Raggruppa BD
+            <select id="meta-group">
+              <option value="cluster">Cluster Simili (Smart)</option>
+              <option value="top2">Top-2 TH Focus</option>
+              <option value="exact">BD Esatto (100%)</option>
+            </select>
+          </label>
           <label>Campione min. war
-            <input id="meta-min-sample" type="number" min="1" max="200" value="2" />
+            <input id="meta-min-sample" type="number" min="1" max="200" value="3" />
           </label>
         </div>
-        <div class="meta-note">
-          Identifica i <strong>campioni di schieramento (BD)</strong> che vincono senza finire in 100%-100%.
+        <div class="filter-group">
+          <input id="meta-search" type="search" placeholder="Filtra BD (es. th19, 20v20, Ancore)..." />
         </div>
       </div>
 
@@ -176,8 +186,8 @@
           <thead>
             <tr>
               <th>Taglio</th>
-              <th>Breakdown (BD)</th>
-              <th>Archetipo</th>
+              <th>Famiglia BD / Formazione</th>
+              <th>Strategia</th>
               <th>TH Medio</th>
               <th>Campione War</th>
               <th>Strict Win %</th>

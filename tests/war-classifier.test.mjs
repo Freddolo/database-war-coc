@@ -5,10 +5,12 @@ import {
   computeWarUid,
   evaluateStrictResult,
   extractBreakdown,
+  groupBreakdownRows,
   matchesLeaderboardFilters,
   normalizeTag,
   parseCocTimestamp,
   parseLeaderboardSearch,
+  summarizeMacroArchetypes,
   wilsonLowerBound,
 } from '../src/war-classifier.mjs';
 
@@ -119,4 +121,59 @@ test('parseLeaderboardSearch and matchesLeaderboardFilters match exact TH counts
   const qMin = parseLeaderboardSearch('th19:20+');
   assert.equal(matchesLeaderboardFilters(row23, qMin), true);
   assert.equal(matchesLeaderboardFilters(row2, qMin), false);
+});
+
+test('groupBreakdownRows clusters minor TH variations and summarizes 4 macro-archetypes', () => {
+  const raw = [
+    {
+      team_size: 25,
+      bd_signature: 'TH19:23 | TH18:2',
+      avg_th: 18.92,
+      avg_spread: 1,
+      sample_wars: 3,
+      unique_clans: 2,
+      strict_wins: 2,
+      perfect_ties: 1,
+      outright_losses: 0,
+      three_star_attacks: 80,
+      total_attack_events: 100,
+      defenses_held: 10,
+      total_slots: 75,
+    },
+    {
+      team_size: 25,
+      bd_signature: 'TH19:22 | TH18:3',
+      avg_th: 18.88,
+      avg_spread: 1,
+      sample_wars: 2,
+      unique_clans: 2,
+      strict_wins: 1,
+      perfect_ties: 0,
+      outright_losses: 1,
+      three_star_attacks: 50,
+      total_attack_events: 80,
+      defenses_held: 8,
+      total_slots: 50,
+    },
+  ];
+
+  const clustered = groupBreakdownRows(raw, 'cluster');
+  assert.equal(clustered.length, 1);
+  assert.equal(clustered[0].sample_wars, 5);
+  assert.equal(clustered[0].variants_count, 2);
+  assert.equal(clustered[0].bd_signature, 'TH19:22–23 | TH18:2–3');
+  assert.equal(clustered[0].strict_win_rate_pct, 60);
+
+  const top2 = groupBreakdownRows(raw, 'top2');
+  assert.equal(top2.length, 2);
+
+  const macros = summarizeMacroArchetypes([
+    { lineup_archetype: 'Anchor / Mixed (Spread 6)', sample_wars: 10, strict_wins: 5, perfect_ties: 1, defenses_held: 20, total_slots: 100 },
+    { lineup_archetype: 'Anchor / Mixed (Spread 12)', sample_wars: 10, strict_wins: 6, perfect_ties: 2, defenses_held: 30, total_slots: 100 },
+    { lineup_archetype: 'Full TH19', sample_wars: 10, strict_wins: 2, perfect_ties: 6, defenses_held: 5, total_slots: 100 },
+  ]);
+  assert.equal(macros.length, 2);
+  assert.equal(macros[0].lineup_archetype, 'Full TH Unico (Spread 0)');
+  assert.equal(macros[1].lineup_archetype, 'Con Ancore / Misto (6+ TH)');
+  assert.equal(macros[1].sample_wars, 20);
 });

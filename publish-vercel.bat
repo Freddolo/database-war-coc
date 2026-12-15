@@ -8,21 +8,27 @@ if errorlevel 1 (
   exit /b 1
 )
 
-if exist ".git" (
-  echo.
-  echo === 2. Invio aggiornamento su GitHub (Vercel aggiornera' il sito in ~20s) ===
-  git add vercel-dist vercel.json
-  git diff --cached --quiet
-  if errorlevel 1 (
-    git commit -m "Aggiornamento dati CoC War Atlas"
-    git push
-    echo.
-    echo Fatto! Vercel sta aggiornando il tuo link pubblico.
-  ) else (
-    echo Nessuna modifica nuova da caricare su GitHub.
-  )
-) else (
-  echo.
-  echo Cartella "vercel-dist" pronta! Collega prima la cartella al tuo nuovo repository GitHub.
-)
+if not exist ".git" goto :no_git
+
+echo.
+echo === 2. Invio aggiornamento su GitHub ===
+git add vercel-dist vercel.json
+git diff --cached --quiet
+if errorlevel 1 goto :do_push
+
+echo Nessuna modifica nuova da caricare su GitHub.
+goto :done
+
+:do_push
+git commit -m "Aggiornamento dati CoC War Atlas"
+git push
+echo.
+echo Fatto! Vercel aggiornera' il tuo link pubblico in ~20 secondi.
+goto :done
+
+:no_git
+echo.
+echo Cartella "vercel-dist" pronta! Collega prima la cartella al tuo nuovo repository GitHub.
+
+:done
 pause

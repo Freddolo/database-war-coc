@@ -3,7 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { seedDemoDatabase } from './demo-seeder.mjs';
-import { normalizeTag } from './war-classifier.mjs';
+import { groupBreakdownRows, normalizeTag, summarizeMacroArchetypes } from './war-classifier.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
@@ -167,14 +167,26 @@ export function createAppServer({ db, crawler, config }) {
       if (pathname === '/api/meta/breakdowns' && req.method === 'GET') {
         const teamSize = url.searchParams.get('teamSize');
         const minSample = Number(url.searchParams.get('minSample') || 2);
-        const breakdowns = db.getBreakdownMeta({
+        const groupBy = url.searchParams.get('groupBy') || 'cluster';
+        const search = (url.searchParams.get('search') || '').trim().toLowerCase();
+
+        const rawBreakdowns = db.getBreakdownMeta({
           teamSize: teamSize ? Number(teamSize) : null,
-          minSample,
+          minSample: 1,
         });
-        const archetypes = db.getLineupArchetypes({
+        let grouped = groupBreakdownRows(rawBreakdowns, groupBy).filter((b) => b.sample_wars >= minSample);
+        if (search) {
+          grouped = grouped.filter((b) => {
+            const hay = `${b.bd_signature} ${b.lineup_archetype} ${(b.examples || []).join(' ')} ${b.team_size}v${b.team_size}`.toLowerCase();
+            return hay.includes(search);
+          });
+        }
+
+        const rawArchetypes = db.getLineupArchetypes({
           teamSize: teamSize ? Number(teamSize) : null,
         });
-        return sendJson(res, 200, { breakdowns, archetypes });
+        const archetypes = summarizeMacroArchetypes(rawArchetypes);
+        return sendJson(res, 200, { breakdowns: grouped.slice(0, 300), archetypes });
       }
 
       if (pathname === '/api/wars' && req.method === 'GET') {

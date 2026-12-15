@@ -84,12 +84,12 @@ export function exportShardedSite(db, outDir = OUT_DIR, { log = () => {} } = {})
 
   log('[2/5] Esportazione BD Meta Analyzer (tutti i breakdown)...');
   const metaAll = {
-    breakdowns: db.getBreakdownMeta({ minSample: 1 }).slice(0, 2500),
+    breakdowns: db.getBreakdownMeta({ minSample: 1 }).slice(0, 5000),
     archetypes: db.getLineupArchetypes({}),
   };
   const metaBySize = { all: metaAll };
   for (const sz of TEAM_SIZES) {
-    const bdRows = db.getBreakdownMeta({ teamSize: sz, minSample: 1 }).slice(0, 1000);
+    const bdRows = db.getBreakdownMeta({ teamSize: sz, minSample: 1 }).slice(0, 2000);
     const archRows = db.getLineupArchetypes({ teamSize: sz });
     if (bdRows.length > 0 || archRows.length > 0) {
       metaBySize[String(sz)] = { breakdowns: bdRows, archetypes: archRows };

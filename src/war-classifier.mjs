@@ -288,3 +288,216 @@ export function matchesLeaderboardFilters(clanRow, { thFilters = [], textTerms =
   return true;
 }
 
+function pctBucket(count, teamSize) {
+  if (!count || count <= 0 || !teamSize) return '0';
+  const pct = (count / teamSize) * 100;
+  if (pct >= 99.9) return '100';
+  if (pct >= 86) return '86-99';
+  if (pct >= 61) return '61-85';
+  if (pct >= 36) return '36-60';
+  if (pct >= 16) return '16-35';
+  return '1-15';
+}
+
+export function getMacroArchetype(spread) {
+  const s = Number(spread || 0);
+  if (s === 0) return 'Full TH Unico (Spread 0)';
+  if (s <= 2) return 'Stacco Stretto (1–2 TH)';
+  if (s <= 5) return 'Bilanciato (3–5 TH)';
+  return 'Con Ancore / Misto (6+ TH)';
+}
+
+/**
+ * Aggregates raw exact breakdown rows into either:
+ * - 'cluster': merges small TH count variations into strategic BD families
+ * - 'top2': merges by exact Top-1 & Top-2 TH counts, ignoring lower filler tail
+ * - 'exact': keeps exact bd_signature
+ */
+export function groupBreakdownRows(rows = [], mode = 'cluster') {
+  if (mode === 'exact') {
+    return rows.map((r) => ({
+      ...r,
+      macro_archetype: getMacroArchetype(r.avg_spread ?? r.th_spread),
+      variants_count: 1,
+      examples: [],
+    }));
+  }
+
+  const groups = new Map();
+
+  for (const r of rows) {
+    const map = parseBdSignature(r.bd_signature);
+    const ths = Object.keys(map).map(Number).sort((a, b) => b - a);
+    const top = ths[0] || 0;
+    const subTh = top > 1 ? top - 1 : 0;
+
+    let cTop = 0;
+    let cSub = 0;
+    let cMid = 0;
+    let cLow = 0;
+
+    for (const [thStr, cnt] of Object.entries(map)) {
+      const th = Number(thStr);
+      const diff = top - th;
+      if (diff === 0) cTop += cnt;
+      else if (diff === 1) cSub += cnt;
+      else if (diff <= 3) cMid += cnt;
+      else cLow += cnt;
+    }
+
+    let key;
+    if (mode === 'top2') {
+      const tail = r.team_size - cTop - cSub;
+      key = `${r.team_size}|TH${top}:${cTop}|TH${subTh}:${cSub}|TAIL:${tail > 0 ? 'mix' : '0'}`;
+    } else {
+      key = `${r.team_size}|TH${top}:${pctBucket(cTop, r.team_size)}|Sub:${pctBucket(cSub, r.team_size)}|Mid:${pctBucket(cMid, r.team_size)}|Low:${pctBucket(cLow, r.team_size)}`;
+    }
+
+    let g = groups.get(key);
+    if (!g) {
+      g = {
+        team_size: r.team_size,
+        top_th: top,
+        sub_th: subTh,
+        mode,
+        sample_wars: 0,
+        unique_clans_sum: 0,
+        strict_wins: 0,
+        perfect_ties: 0,
+        outright_losses: 0,
+        three_star_attacks: 0,
+        total_attack_events: 0,
+        defenses_held: 0,
+        total_slots: 0,
+        weighted_th_sum: 0,
+        weighted_spread_sum: 0,
+        minTop: cTop,
+        maxTop: cTop,
+        minSub: cSub,
+        maxSub: cSub,
+        minMid: cMid,
+        maxMid: cMid,
+        minLow: cLow,
+        maxLow: cLow,
+        variants: [],
+      };
+      groups.set(key, g);
+    }
+
+    const w = Number(r.sample_wars || 0);
+    g.sample_wars += w;
+    g.unique_clans_sum += Number(r.unique_clans || 0);
+    g.strict_wins += Number(r.strict_wins || 0);
+    g.perfect_ties += Number(r.perfect_ties || 0);
+    g.outright_losses += Number(r.outright_losses || 0);
+    g.three_star_attacks += Number(r.three_star_attacks || 0);
+    g.total_attack_events += Number(r.total_attack_events || 0);
+    g.defenses_held += Number(r.defenses_held || 0);
+    g.total_slots += Number(r.total_slots || 0);
+    g.weighted_th_sum += Number(r.avg_th || 0) * w;
+    g.weighted_spread_sum += Number(r.avg_spread ?? r.th_spread ?? 0) * w;
+
+    g.minTop = Math.min(g.minTop, cTop);
+    g.maxTop = Math.max(g.maxTop, cTop);
+    g.minSub = Math.min(g.minSub, cSub);
+    g.maxSub = Math.max(g.maxSub, cSub);
+    g.minMid = Math.min(g.minMid, cMid);
+    g.maxMid = Math.max(g.maxMid, cMid);
+    g.minLow = Math.min(g.minLow, cLow);
+    g.maxLow = Math.max(g.maxLow, cLow);
+    g.variants.push({ bd: r.bd_signature, wars: w });
+  }
+
+  const fmtRange = (min, max) => (min === max ? `${min}` : `${min}–${max}`);
+
+  return [...groups.values()]
+    .map((g) => {
+      const avgTh = g.sample_wars > 0 ? Number((g.weighted_th_sum / g.sample_wars).toFixed(2)) : 0;
+      const avgSpread = g.sample_wars > 0 ? Number((g.weighted_spread_sum / g.sample_wars).toFixed(1)) : 0;
+      const parts = [`TH${g.top_th}:${fmtRange(g.minTop, g.maxTop)}`];
+      if (g.maxSub > 0) parts.push(`TH${g.sub_th}:${fmtRange(g.minSub, g.maxSub)}`);
+      if (mode === 'top2') {
+        const tailMax = g.maxMid + g.maxLow;
+        if (tailMax > 0) parts.push(`Coda(≤TH${g.top_th - 2}):${fmtRange(g.minMid + g.minLow, tailMax)}`);
+      } else {
+        if (g.maxMid > 0) parts.push(`Mid:${fmtRange(g.minMid, g.maxMid)}`);
+        if (g.maxLow > 0) parts.push(`Ancore:${fmtRange(g.minLow, g.maxLow)}`);
+      }
+
+      g.variants.sort((a, b) => b.wars - a.wars);
+      const strictWinRate = g.sample_wars > 0 ? Number(((g.strict_wins / g.sample_wars) * 100).toFixed(1)) : 0;
+      const perfectTieRate = g.sample_wars > 0 ? Number(((g.perfect_ties / g.sample_wars) * 100).toFixed(1)) : 0;
+
+      return {
+        team_size: g.team_size,
+        bd_signature: parts.join(' | '),
+        lineup_archetype: getMacroArchetype(avgSpread),
+        macro_archetype: getMacroArchetype(avgSpread),
+        avg_th: avgTh,
+        avg_spread: avgSpread,
+        sample_wars: g.sample_wars,
+        unique_clans: g.unique_clans_sum,
+        variants_count: g.variants.length,
+        examples: g.variants.slice(0, 3).map((v) => v.bd),
+        strict_wins: g.strict_wins,
+        perfect_ties: g.perfect_ties,
+        outright_losses: g.outright_losses,
+        strict_win_rate_pct: strictWinRate,
+        perfect_tie_rate_pct: perfectTieRate,
+        wilson_score: wilsonLowerBound(g.strict_wins, g.sample_wars),
+        three_star_rate_pct:
+          g.total_attack_events > 0 ? Number(((g.three_star_attacks / g.total_attack_events) * 100).toFixed(1)) : 0,
+        defense_hold_rate_pct:
+          g.total_slots > 0 ? Number(((g.defenses_held / g.total_slots) * 100).toFixed(1)) : 0,
+      };
+    })
+    .sort((a, b) => b.wilson_score - a.wilson_score || b.sample_wars - a.sample_wars);
+}
+
+/**
+ * Summarizes raw archetype rows into 4 clean Italian macro-archetypes.
+ */
+export function summarizeMacroArchetypes(rawArchetypes = []) {
+  const order = [
+    'Full TH Unico (Spread 0)',
+    'Stacco Stretto (1–2 TH)',
+    'Bilanciato (3–5 TH)',
+    'Con Ancore / Misto (6+ TH)',
+  ];
+  const map = new Map();
+
+  for (const r of rawArchetypes) {
+    const m = /Spread\s+(\d+)/i.exec(r.lineup_archetype || '');
+    const spread = m ? Number(m[1]) : 0;
+    const macro = getMacroArchetype(spread);
+
+    let g = map.get(macro);
+    if (!g) {
+      g = {
+        lineup_archetype: macro,
+        sample_wars: 0,
+        strict_wins: 0,
+        perfect_ties: 0,
+        defenses_held: 0,
+        total_slots: 0,
+      };
+      map.set(macro, g);
+    }
+    g.sample_wars += Number(r.sample_wars || 0);
+    g.strict_wins += Number(r.strict_wins || 0);
+    g.perfect_ties += Number(r.perfect_ties || 0);
+    g.defenses_held += Number(r.defenses_held || 0);
+    g.total_slots += Number(r.total_slots || 0);
+  }
+
+  return [...map.values()]
+    .map((g) => ({
+      ...g,
+      strict_win_rate_pct: g.sample_wars > 0 ? Number(((g.strict_wins / g.sample_wars) * 100).toFixed(1)) : 0,
+      perfect_tie_rate_pct: g.sample_wars > 0 ? Number(((g.perfect_ties / g.sample_wars) * 100).toFixed(1)) : 0,
+      defense_hold_rate_pct: g.total_slots > 0 ? Number(((g.defenses_held / g.total_slots) * 100).toFixed(1)) : 0,
+    }))
+    .sort((a, b) => order.indexOf(a.lineup_archetype) - order.indexOf(b.lineup_archetype));
+}
+
+
