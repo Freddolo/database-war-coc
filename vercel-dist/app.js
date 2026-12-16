@@ -41,16 +41,22 @@ function formatDate(iso) {
   return d.toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' });
 }
 
-function getShardId(key) {
+function getShardId(key, shardCount = Number(state.shardedOverview?.shardCount || 256)) {
   let hash = 2166136261;
   const s = String(key || '');
   for (let i = 0; i < s.length; i += 1) {
     hash ^= s.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
   }
-  const shardCount = Number(state.shardedOverview?.shardCount || 64);
   const width = shardCount > 100 ? 3 : 2;
   return String((hash >>> 0) % shardCount).padStart(width, '0');
+}
+
+function staticUrl(path) {
+  const ver = state.shardedOverview?.generatedAt;
+  if (!ver) return path;
+  const sep = path.includes('?') ? '&' : '?';
+  return `${path}${sep}v=${encodeURIComponent(ver)}`;
 }
 
 function getDetailCacheTtlMs() {
@@ -98,7 +104,7 @@ async function detectMode() {
       }
 
       try {
-        const shardedRes = await fetch('/static-data/overview.json');
+        const shardedRes = await fetch('/static-data/overview.json', { cache: 'no-store' });
         const stype = shardedRes.headers.get('content-type') || '';
         if (shardedRes.ok && stype.includes('application/json')) {
           state.shardedOverview = await shardedRes.json();
@@ -539,13 +545,13 @@ async function querySharded(path) {
     let baseList = await fetchJsonCached(
       state.shardedCache.leaderboards,
       key,
-      `/static-data/leaderboard-${key}.json`
+      staticUrl(`/static-data/leaderboard-${key}.json`)
     );
     if (!baseList && key !== 'all') {
       baseList = await fetchJsonCached(
         state.shardedCache.leaderboards,
         'all',
-        '/static-data/leaderboard-all.json'
+        staticUrl('/static-data/leaderboard-all.json')
       );
       baseList = (baseList || []).filter((r) => String(r.primary_team_size) === key);
     }
@@ -584,7 +590,7 @@ async function querySharded(path) {
 
   if (p === '/api/meta/breakdowns') {
     if (!state.shardedCache.meta) {
-      const res = await fetch('/static-data/meta.json');
+      const res = await fetch(staticUrl('/static-data/meta.json'));
       state.shardedCache.meta = res.ok ? await res.json() : { all: { breakdowns: [], archetypes: [] } };
     }
     const teamSize = url.searchParams.get('teamSize') || 'all';
@@ -606,7 +612,7 @@ async function querySharded(path) {
 
   if (p === '/api/wars') {
     if (!state.shardedCache.wars) {
-      const res = await fetch('/static-data/wars.json');
+      const res = await fetch(staticUrl('/static-data/wars.json'));
       state.shardedCache.wars = res.ok ? await res.json() : [];
     }
     const stateVal = url.searchParams.get('state') || '';
@@ -623,24 +629,56 @@ async function querySharded(path) {
 
   if (p.startsWith('/api/wars/')) {
     const uid = decodeURIComponent(p.slice('/api/wars/'.length));
-    const sid = getShardId(uid);
-    const shard = await fetchJsonCached(
-      state.shardedCache.warShards,
-      sid,
-      `/static-data/shards/wars_${sid}.json`
-    );
-    return shard?.[uid] || null;
+    const primaryCount = Number(state.shardedOverview?.shardCount || 256);
+    for (const count of [primaryCount, primaryCount === 256 ? 64 : 256]) {
+      const sid = getShardId(uid, count);
+      const cacheKey = `${count}:${sid}`;
+      const shard = await fetchJsonCached(
+        state.shardedCache.warShards,
+        cacheKey,
+        staticUrl(`/static-data/shards/wars_${sid}.json`)
+      );
+      if (shard?.[uid]) return shard[uid];
+      if (shard) break;
+    }
+    return null;
   }
 
   if (p.startsWith('/api/clans/')) {
     const tag = decodeURIComponent(p.slice('/api/clans/'.length));
-    const sid = getShardId(tag);
-    const shard = await fetchJsonCached(
-      state.shardedCache.clanShards,
-      sid,
-      `/static-data/shards/clans_${sid}.json`
-    );
-    return shard?.[tag] || null;
+    const primaryCount = Number(state.shardedOverview?.shardCount || 256);
+    for (const count of [primaryCount, primaryCount === 256 ? 64 : 256]) {
+      const sid = getShardId(tag, count);
+      const cacheKey = `${count}:${sid}`;
+      const shard = await fetchJsonCached(
+        state.shardedCache.clanShards,
+        cacheKey,
+        staticUrl(`/static-data/shards/clans_${sid}.json`)
+      );
+      if (shard?.[tag]) return shard[tag];
+      if (shard) break;
+    }
+    for (const list of state.shardedCache.leaderboards.values()) {
+      const row = Array.isArray(list) ? list.find((r) => r.clan_tag === tag) : null;
+      if (row) {
+        return {
+          clan: {
+            tag: row.clan_tag,
+            name: row.clan_name,
+            clan_level: row.clan_level,
+            location_name: row.location_name,
+            is_war_log_public: row.is_war_log_public,
+          },
+          stats: row,
+          breakdowns:
+            row.primary_bd && !row.primary_bd.startsWith('Warlog')
+              ? [{ team_size: row.primary_team_size || 0, bd_signature: row.primary_bd, wars: row.total_wars, strict_wins: row.strict_wins, perfect_ties: row.perfect_ties }]
+              : [],
+          recent_wars: [],
+        };
+      }
+    }
+    return null;
   }
 
   return {};
