@@ -9,6 +9,11 @@ const state = {
     clanShards: new Map(),
     warShards: new Map(),
   },
+  detailCache: {
+    clans: new Map(),
+    wars: new Map(),
+  },
+  modalSeq: 0,
   modePromise: null,
 };
 
@@ -43,7 +48,31 @@ function getShardId(key) {
     hash ^= s.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
   }
-  return String((hash >>> 0) % 64).padStart(2, '0');
+  const shardCount = Number(state.shardedOverview?.shardCount || 64);
+  const width = shardCount > 100 ? 3 : 2;
+  return String((hash >>> 0) % shardCount).padStart(width, '0');
+}
+
+function getDetailCacheTtlMs() {
+  return state.staticBundle || state.shardedOverview ? Infinity : 45000;
+}
+
+function getCachedDetail(cacheMap, key) {
+  const hit = cacheMap.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.ts > getDetailCacheTtlMs()) {
+    cacheMap.delete(key);
+    return null;
+  }
+  return hit.data;
+}
+
+function setCachedDetail(cacheMap, key, data) {
+  cacheMap.set(key, { ts: Date.now(), data });
+  if (cacheMap.size > 150) {
+    const oldestKey = cacheMap.keys().next().value;
+    cacheMap.delete(oldestKey);
+  }
 }
 
 async function fetchJsonCached(cacheMap, key, url) {
@@ -784,10 +813,6 @@ async function loadLeaderboard() {
       `;
     })
     .join('');
-
-  tbody.querySelectorAll('tr[data-clan]').forEach((tr) => {
-    tr.addEventListener('click', () => openClanModal(tr.dataset.clan).catch((err) => alert(err.message)));
-  });
 }
 
 async function loadMeta() {
@@ -911,8 +936,16 @@ async function loadWars() {
   });
 }
 
-async function openWarModal(warUid, backClanTag = null) {
-  const data = await api(`/api/wars/${encodeURIComponent(warUid)}`);
+function showModalLoading(title, subtitle = 'Caricamento dati in corso...') {
+  const content = document.getElementById('modal-content');
+  content.innerHTML = `
+    <h2>${esc(title)}</h2>
+    <p class="muted">${esc(subtitle)}</p>
+  `;
+  document.getElementById('detail-modal').classList.remove('hidden');
+}
+
+function renderWarModal(data, backClanTag = null) {
   const { war, sides } = data;
   const content = document.getElementById('modal-content');
 
@@ -967,8 +1000,37 @@ async function openWarModal(warUid, backClanTag = null) {
   document.getElementById('detail-modal').classList.remove('hidden');
 }
 
-async function openClanModal(tag) {
-  const data = await api(`/api/clans/${encodeURIComponent(tag)}`);
+async function openWarModal(warUid, backClanTag = null) {
+  state.modalSeq += 1;
+  const seq = state.modalSeq;
+  const cached = getCachedDetail(state.detailCache.wars, warUid);
+  if (cached) {
+    renderWarModal(cached, backClanTag);
+    return;
+  }
+
+  showModalLoading('War Report', 'Caricamento roster e dettagli della war...');
+  try {
+    const data = await api(`/api/wars/${encodeURIComponent(warUid)}`);
+    setCachedDetail(state.detailCache.wars, warUid, data);
+    if (seq !== state.modalSeq) return;
+    renderWarModal(data, backClanTag);
+  } catch (err) {
+    if (seq !== state.modalSeq) return;
+    document.getElementById('modal-content').innerHTML = `
+      ${backClanTag ? `<button id="modal-back-clan" class="btn btn-ghost btn-sm" style="margin-bottom:10px;">← Torna al clan ${esc(backClanTag)}</button>` : ''}
+      <h2>Errore caricamento War</h2>
+      <p class="muted">${esc(err.message)}</p>
+    `;
+    if (backClanTag) {
+      document.getElementById('modal-back-clan')?.addEventListener('click', () => {
+        openClanModal(backClanTag).catch((e) => alert(e.message));
+      });
+    }
+  }
+}
+
+function renderClanModal(tag, data) {
   const { clan, stats, breakdowns, recent_wars } = data;
   const content = document.getElementById('modal-content');
 
@@ -1005,7 +1067,7 @@ async function openClanModal(tag) {
     <div class="table-wrap">
       <table class="data-table">
         <thead><tr><th>Taglio</th><th>Avversario</th><th>Esito</th><th>Punteggio</th><th>BD (Noi vs Avv.)</th><th>Fine</th></tr></thead>
-        <tbody>
+        <tbody id="clan-wars-tbody">
           ${recent_wars
             .map((w) => {
               const isSideA = w.side_a_tag === tag;
@@ -1046,11 +1108,36 @@ async function openClanModal(tag) {
     </div>
   `;
 
-  content.querySelectorAll('tr[data-war]').forEach((tr) => {
-    tr.addEventListener('click', () => openWarModal(tr.dataset.war, tag).catch((err) => alert(err.message)));
+  content.querySelector('#clan-wars-tbody')?.addEventListener('click', (e) => {
+    const tr = e.target.closest('tr[data-war]');
+    if (tr) openWarModal(tr.dataset.war, tag).catch((err) => alert(err.message));
   });
 
   document.getElementById('detail-modal').classList.remove('hidden');
+}
+
+async function openClanModal(tag) {
+  state.modalSeq += 1;
+  const seq = state.modalSeq;
+  const cached = getCachedDetail(state.detailCache.clans, tag);
+  if (cached) {
+    renderClanModal(tag, cached);
+    return;
+  }
+
+  showModalLoading(tag, 'Caricamento storico war e breakdown del clan...');
+  try {
+    const data = await api(`/api/clans/${encodeURIComponent(tag)}`);
+    setCachedDetail(state.detailCache.clans, tag, data);
+    if (seq !== state.modalSeq) return;
+    renderClanModal(tag, data);
+  } catch (err) {
+    if (seq !== state.modalSeq) return;
+    document.getElementById('modal-content').innerHTML = `
+      <h2>${esc(tag)}</h2>
+      <p class="muted">${esc(err.message)}</p>
+    `;
+  }
 }
 
 function debounce(fn, delayMs = 220) {
@@ -1168,14 +1255,24 @@ document.getElementById('reseed-demo-btn').addEventListener('click', async () =>
   await refreshAll();
 });
 
+document.getElementById('leaderboard-body').addEventListener('click', (e) => {
+  const tr = e.target.closest('tr[data-clan]');
+  if (tr) openClanModal(tr.dataset.clan).catch((err) => alert(err.message));
+});
+
 document.getElementById('modal-close').addEventListener('click', () => {
+  state.modalSeq += 1;
   document.getElementById('detail-modal').classList.add('hidden');
 });
 document.querySelector('.modal-backdrop').addEventListener('click', () => {
+  state.modalSeq += 1;
   document.getElementById('detail-modal').classList.add('hidden');
 });
 
 refreshActive();
 setInterval(() => {
-  if (!state.staticBundle && !state.shardedOverview) refreshActive();
+  const modalOpen = !document.getElementById('detail-modal').classList.contains('hidden');
+  if (!state.staticBundle && !state.shardedOverview && !document.hidden && !modalOpen) {
+    refreshActive();
+  }
 }, 60000);
